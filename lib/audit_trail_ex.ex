@@ -49,6 +49,9 @@ defmodule AuditTrailEx do
   @doc """
   Inserts a struct or changeset and logs an audit event within a transaction.
 
+  The event records every non-nil persisted field of the inserted row, including values
+  set by Ecto or the database such as the primary key, timestamps and defaults.
+
   When called with `Ecto.Multi`, delegates to `AuditTrailEx.Multi.insert/4`.
 
   ## Options
@@ -348,6 +351,26 @@ defmodule AuditTrailEx do
   def by_action(repo, action, opts \\ []) do
     AuditQuery.base()
     |> AuditQuery.by_action(action)
+    |> AuditQuery.filter(opts)
+    |> repo.all()
+  end
+
+  @doc """
+  Retrieves the audit events written in one database transaction (PostgreSQL only).
+
+  Accepts a transaction id or an `AuditTrailEx.Event`, to find every change committed
+  together with it, across all tables, including changes recorded by
+  `AuditTrailEx.Trigger`.
+
+  ## Examples
+
+      [event | _] = AuditTrailEx.history(Repo, User, user.id)
+      AuditTrailEx.by_transaction(Repo, event)
+  """
+  @spec by_transaction(module(), integer() | Event.t(), keyword()) :: [Event.t()]
+  def by_transaction(repo, transaction_id_or_event, opts \\ []) do
+    AuditQuery.base()
+    |> AuditQuery.by_transaction(transaction_id_or_event)
     |> AuditQuery.filter(opts)
     |> repo.all()
   end

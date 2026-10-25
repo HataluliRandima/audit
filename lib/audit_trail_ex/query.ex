@@ -63,6 +63,25 @@ defmodule AuditTrailEx.Query do
   end
 
   @doc """
+  Filters audit events written in the given database transaction.
+
+  Accepts a transaction id or an `AuditTrailEx.Event`, to find every event committed
+  together with it.
+  """
+  @spec by_transaction(Ecto.Queryable.t(), integer() | Event.t()) :: Ecto.Query.t()
+  def by_transaction(_query, %Event{transaction_id: nil}) do
+    raise ArgumentError,
+          "event has no transaction_id (see AuditTrailEx.Migration.add_transaction_id/1)"
+  end
+
+  def by_transaction(query, %Event{transaction_id: transaction_id}),
+    do: by_transaction(query, transaction_id)
+
+  def by_transaction(query, transaction_id) when is_integer(transaction_id) do
+    from(e in query, where: e.transaction_id == ^transaction_id)
+  end
+
+  @doc """
   Filters audit events occurring within a specific UTC date or datetime range.
   """
   @spec in_date_range(Ecto.Queryable.t(), DateTime.t(), DateTime.t()) :: Ecto.Query.t()

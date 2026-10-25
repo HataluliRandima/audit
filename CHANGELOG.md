@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-10-25
+
+### Added
+- Events record the PostgreSQL transaction they were written in (`transaction_id`), for events from both AuditTrailEx and `AuditTrailEx.Trigger`.
+- `AuditTrailEx.by_transaction/3` and `AuditTrailEx.Query.by_transaction/2` to find every event committed together, given a transaction id or an event.
+- `AuditTrailEx.Migration.add_transaction_id/1` and `remove_transaction_id/1` for upgrading existing audit tables.
+
+### Changed
+- Insert events record the row as stored, not just the changeset's changes. They now include values set by Ecto or the database, such as the primary key, timestamps and schema defaults, which matches events recorded by `AuditTrailEx.Trigger`. Excluded and redacted fields are still filtered.
+
+### Upgrading
+- Run `AuditTrailEx.Migration.add_transaction_id/1` in a migration **before** deploying 0.2.0. Audited writes fail until the `transaction_id` column exists. Existing events keep `transaction_id: nil`, and the table is not rewritten.
+
 ## [0.1.0] - 2026-10-05
 
 ### Added

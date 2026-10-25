@@ -65,8 +65,10 @@ defmodule AuditTrailEx.Migration do
       add :changes, :map, null: false, default: %{}
       add :metadata, :map, null: false, default: %{}
       add :inserted_at, :utc_datetime_usec, null: false
+      add :transaction_id, :bigint, transaction_id_opts()
     end
 
+    create_if_not_exists index(table_name, [:transaction_id])
     create_if_not_exists index(table_name, [:schema, :record_id])
     create_if_not_exists index(table_name, [:actor_type, :actor_id])
     create_if_not_exists index(table_name, [:action])
@@ -89,12 +91,71 @@ defmodule AuditTrailEx.Migration do
   end
 
   @doc """
+  Adds the `transaction_id` column to an audit table created with AuditTrailEx 0.1.
+
+  New installs get the column from `up/1`. On PostgreSQL the column defaults to the
+  current transaction id, so events from both AuditTrailEx and `AuditTrailEx.Trigger`
+  record it without any other change. Existing events keep `transaction_id: nil`, and
+  the table is not rewritten.
+
+  Run this migration before deploying AuditTrailEx 0.2: `AuditTrailEx.Event` reads the
+  column back after every insert, so audited writes fail until it exists.
+
+      defmodule MyApp.Repo.Migrations.AddAuditTransactionId do
+        use Ecto.Migration
+
+        def up, do: AuditTrailEx.Migration.add_transaction_id()
+        def down, do: AuditTrailEx.Migration.remove_transaction_id()
+      end
+  """
+  @spec add_transaction_id(keyword()) :: :ok
+  def add_transaction_id(opts \\ []) do
+    table_name = table_name(opts)
+
+    # Add the column without a default, then set it: adding it with a volatile default
+    # would rewrite the table and stamp every existing event with this migration's id.
+    alter table(table_name) do
+      add_if_not_exists :transaction_id, :bigint
+    end
+
+    if postgres?() do
+      execute(
+        ~s(ALTER TABLE "#{table_name}" ALTER COLUMN transaction_id SET DEFAULT ) <>
+          "pg_current_xact_id()::text::bigint"
+      )
+    end
+
+    create_if_not_exists index(table_name, [:transaction_id])
+    :ok
+  end
+
+  @doc """
+  Removes the `transaction_id` column added by `add_transaction_id/1`.
+  """
+  @spec remove_transaction_id(keyword()) :: :ok
+  def remove_transaction_id(opts \\ []) do
+    table_name = table_name(opts)
+    drop_if_exists index(table_name, [:transaction_id])
+
+    alter table(table_name) do
+      remove_if_exists :transaction_id, :bigint
+    end
+
+    :ok
+  end
+
+  @doc """
   Rolls back the audit events table.
   """
   @spec down(keyword()) :: :ok
   def down(opts \\ []) do
     drop_if_exists table(table_name(opts))
     :ok
+  end
+
+  # `pg_current_xact_id()` (PostgreSQL 13+) is unique for the life of the database.
+  defp transaction_id_opts do
+    if postgres?(), do: [default: fragment("pg_current_xact_id()::text::bigint")], else: []
   end
 
   defp postgres?, do: repo().__adapter__() == Ecto.Adapters.Postgres

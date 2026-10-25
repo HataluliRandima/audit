@@ -13,6 +13,8 @@ defmodule AuditTrailEx.Event do
     * `changes` - a map of field changes: `%{"field" => %{"from" => val, "to" => val}}`
     * `metadata` - arbitrary contextual metadata (e.g. request ID, IP address, reason)
     * `inserted_at` - UTC timestamp with microsecond precision
+    * `transaction_id` - the PostgreSQL transaction id the event was written in. Events
+      with the same `transaction_id` were committed together (PostgreSQL only).
 
   ## Table Name and Primary Key Type
 
@@ -56,7 +58,8 @@ defmodule AuditTrailEx.Event do
           actor_type: String.t() | nil,
           changes: map(),
           metadata: map(),
-          inserted_at: DateTime.t() | nil
+          inserted_at: DateTime.t() | nil,
+          transaction_id: integer() | nil
         }
 
   @valid_actions ~w(insert update delete)
@@ -72,6 +75,9 @@ defmodule AuditTrailEx.Event do
     field :metadata, :map, default: %{}
 
     field :inserted_at, :utc_datetime_usec
+
+    # Set by the database default, see `AuditTrailEx.Migration`.
+    field :transaction_id, :integer, read_after_writes: true
   end
 
   @doc """

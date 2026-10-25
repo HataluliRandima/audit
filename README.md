@@ -32,7 +32,7 @@ Add `audit_trail_ex` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:audit_trail_ex, "~> 0.1.0"}
+    {:audit_trail_ex, "~> 0.2.0"}
   ]
 end
 ```
@@ -86,6 +86,22 @@ These settings are read at compile time. After changing them, recompile the depe
 ```bash
 mix deps.compile audit_trail_ex --force
 ```
+
+### Upgrading from 0.1
+
+0.2 adds a `transaction_id` column. **Run this migration before deploying 0.2**: audited
+writes fail until the column exists.
+
+```elixir
+defmodule MyApp.Repo.Migrations.AddAuditTransactionId do
+  use Ecto.Migration
+
+  def up, do: AuditTrailEx.Migration.add_transaction_id()
+  def down, do: AuditTrailEx.Migration.remove_transaction_id()
+end
+```
+
+Existing events keep `transaction_id: nil`. Audit triggers need no changes.
 
 ---
 
@@ -271,6 +287,19 @@ actor_events = AuditTrailEx.by_actor(Repo, "admin-1", actor_type: "superadmin")
 
 # Query events by action
 all_deletions = AuditTrailEx.by_action(Repo, :delete)
+```
+
+#### Grouping Events by Transaction (PostgreSQL)
+
+Every event records the PostgreSQL transaction it was written in, so you can find
+everything that was committed together, across tables and including changes recorded by
+[triggers](#9-capturing-changes-made-outside-audittrailex-postgresql):
+
+```elixir
+[event | _] = AuditTrailEx.history(Repo, User, user.id)
+
+# Everything committed in the same transaction as this event
+AuditTrailEx.by_transaction(Repo, event)
 ```
 
 #### Composing Custom Queries

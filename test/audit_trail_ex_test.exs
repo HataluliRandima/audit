@@ -57,6 +57,22 @@ defmodule AuditTrailExTest do
       refute Map.has_key?(event.changes, "api_token")
     end
 
+    test "records the inserted row, including generated ids, timestamps and defaults" do
+      changeset = User.changeset(%User{}, %{name: "Ana", password_hash: "h", api_token: "t"})
+      {:ok, user, event} = AuditTrailEx.insert(Repo, changeset, return_audit: true)
+
+      # None of these are in the changeset
+      assert event.changes["id"] == %{"from" => nil, "to" => user.id}
+      assert event.changes["role"] == %{"from" => nil, "to" => "member"}
+      assert event.changes["inserted_at"]["to"] == DateTime.to_iso8601(user.inserted_at)
+      assert Map.has_key?(event.changes, "updated_at")
+
+      # Filtering still applies
+      refute Map.has_key?(event.changes, "password_hash")
+      refute Map.has_key?(event.changes, "api_token")
+      refute Map.has_key?(event.changes, "email")
+    end
+
     test "inserts record with UUID primary key (Article)" do
       params = %{
         title: "Mastering Elixir",

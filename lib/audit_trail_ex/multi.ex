@@ -133,6 +133,10 @@ defmodule AuditTrailEx.Multi do
     table = get_table(schema)
     record_id = extract_record_id(record, schema)
 
+    # Inserts record the row as stored, including generated ids, timestamps and defaults
+    # that are not in the changeset, so the event is a complete starting point.
+    data_for_diff = if action == :insert, do: record, else: data_for_diff
+
     start_time = System.monotonic_time()
     diff = Diff.calculate(action, data_for_diff, opts)
     diff_duration = System.monotonic_time() - start_time
