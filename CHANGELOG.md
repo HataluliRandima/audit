@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - Unreleased
+
+### Changed
+- Require Elixir 1.15 or later (was `~> 1.14`). Ecto 3.15, which `ecto_sql ~> 3.11` resolves to, requires Elixir 1.15 and does not compile on 1.14, so audit_trail_ex could no longer be installed on Elixir 1.14. Projects on Elixir 1.14 can stay on audit_trail_ex 0.2.0 and pin `{:ecto, "< 3.15.0"}`.
+
 ## [0.2.0] - 2026-10-25
 
 ### Added

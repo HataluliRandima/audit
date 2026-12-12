@@ -1,14 +1,14 @@
 defmodule AuditTrailEx.MixProject do
   use Mix.Project
 
-  @version "0.2.0"
+  @version "0.2.1"
   @source_url "https://github.com/HataluliRandima/audit"
 
   def project do
     [
       app: :audit_trail_ex,
       version: @version,
-      elixir: "~> 1.14",
+      elixir: "~> 1.15",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       description: description(),
