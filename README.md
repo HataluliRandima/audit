@@ -32,7 +32,7 @@ Add `audit_trail_ex` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:audit_trail_ex, "~> 0.2.0"}
+    {:audit_trail_ex, "~> 0.3.0"}
   ]
 end
 ```
@@ -343,6 +343,9 @@ AuditTrailEx dispatches standard `:telemetry` events:
   * **Measurements**: `%{duration: integer(), changed_fields_count: integer()}`
   * **Metadata**: `%{action: String.t(), schema: String.t(), table: String.t(), record_id: String.t(), actor_type: String.t(), fields: [String.t()]}`
 * `[:audit_trail_ex, :diff, :calculated]` - Dispatched when diff calculation finishes.
+* `[:audit_trail_ex, :events, :pruned]` - Dispatched when `AuditTrailEx.prune/2` finishes.
+  * **Measurements**: `%{count: integer(), duration: integer()}`
+  * **Metadata**: `%{cutoff: DateTime.t()}`
 
 > **Security Note**: Telemetry metadata **never** includes raw field values, previous values, or new values. Only field names and structural metadata are emitted.
 
@@ -389,6 +392,47 @@ end)
 
 Without a context, triggered events have `actor_type: "system"`. See `AuditTrailEx.Trigger`
 for how triggered events differ (e.g. decimals are stored as JSON numbers).
+
+### 10. Reverting a Change
+
+`revert/3` undoes the change recorded by an event, and records the revert as a new event
+(with `"reverted_event_id"` in its metadata):
+
+```elixir
+[event | _] = AuditTrailEx.history(Repo, User, user.id, action: :update)
+
+{:ok, user} = AuditTrailEx.revert(Repo, event, actor: current_user)
+
+# Only some fields of an update
+{:ok, user} = AuditTrailEx.revert(Repo, event, fields: [:name], actor: current_user)
+```
+
+Reverting an update sets the changed fields back, reverting an insert deletes the record,
+and reverting a delete inserts the record again with its previous values and primary key.
+It works with events recorded by triggers too.
+
+If a field has changed again since the event, `revert/3` returns
+`{:error, {:conflict, fields}}` and changes nothing; pass `force: true` to overwrite it.
+Redacted values were never stored, so they cannot be restored: an event with redacted
+fields returns `{:error, {:not_revertible, fields}}` (use `:fields` to revert the rest of
+an update). Excluded fields are not recorded, so a restored record gets their default
+values. See `AuditTrailEx.revert/3` for all return values.
+
+### 11. Deleting Old Events
+
+`prune/2` deletes events older than a cutoff, in batches so a large delete does not hold
+locks for long. Run it from a scheduled job, e.g. a daily Oban cron job:
+
+```elixir
+{:ok, deleted} = AuditTrailEx.prune(Repo, older_than: {365, :day})
+
+# Keep noisy schemas for less time
+{:ok, deleted} = AuditTrailEx.prune(Repo, older_than: {30, :day}, schema: MyApp.Session)
+```
+
+`:older_than` takes `{amount, unit}` (`:week`, `:day`, `:hour`, `:minute` or `:second`);
+use `:before` for a fixed `DateTime`. It also accepts `:action`, `:actor_id` and
+`:actor_type` filters, and `:batch_size` (default `10_000`).
 
 ---
 
@@ -449,7 +493,8 @@ mix docs
 - [x] Optional PostgreSQL trigger-based capture, so changes made outside AuditTrailEx (`update_all`, raw SQL) are also recorded
 - [ ] PostgreSQL table partitioning migration recipe
 - [ ] Configurable async audit writer adapter (Oban / GenStage) for high-throughput write decoupling
-- [ ] Rollback replay helper: `AuditTrailEx.revert(record, audit_event)`
+- [x] Revert a change from its audit event: `AuditTrailEx.revert/3`
+- [x] Retention: delete old events with `AuditTrailEx.prune/2`
 - [ ] LiveView component for displaying audit history timelines
 
 ---

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - Unreleased
+
+### Added
+- `AuditTrailEx.revert/3` undoes the change recorded by an audit event: it sets the fields of an update back, deletes the record of an insert, and inserts the record of a delete again. The revert is audited, with `"reverted_event_id"` in its event's metadata. It returns `{:error, {:conflict, fields}}` instead of overwriting fields that changed since the event (unless `force: true`), and `{:error, {:not_revertible, fields}}` for redacted values, which were never stored. `:fields` reverts only some fields of an update. Works with events recorded by `AuditTrailEx.Trigger`.
+- `AuditTrailEx.prune/2` deletes events older than `:older_than` (e.g. `{90, :day}`) or `:before`, in batches, optionally only for a schema, action or actor. Emits a `[:audit_trail_ex, :events, :pruned]` telemetry event.
+
 ## [0.2.1] - 2026-12-18
 
 ### Changed
