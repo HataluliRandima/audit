@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.1] - Unreleased
+## [0.3.1] - 2026-12-18
 
 ### Fixed
 - `AuditTrailEx.Multi.audit/4` failed when the target step returned a changeset (for example from `Ecto.Multi.run/3`): the schema resolved to `Ecto.Changeset`, the table to `"unknown"` and the record id to an empty string, so inserting the event failed with `record_id: can't be blank`. The schema and record id are now read from the changeset's data, with its changes applied. This also removes the "the following clause is redundant" warning Elixir 1.20 reported for `multi.ex`.
