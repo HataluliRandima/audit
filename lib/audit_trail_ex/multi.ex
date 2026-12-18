@@ -131,7 +131,7 @@ defmodule AuditTrailEx.Multi do
   defp create_audit_event(repo, action, record, data_for_diff, opts) do
     schema = get_schema(record)
     table = get_table(schema)
-    record_id = extract_record_id(record, schema)
+    record_id = extract_record_id(record_struct(record), schema)
 
     # Inserts record the row as stored, including generated ids, timestamps and defaults
     # that are not in the changeset, so the event is a complete starting point.
@@ -176,8 +176,16 @@ defmodule AuditTrailEx.Multi do
     end
   end
 
-  defp get_schema(%{__struct__: schema}), do: schema
+  # The changeset clause must come first: a changeset is itself a struct, and
+  # matching it as one resolved the schema to Ecto.Changeset.
   defp get_schema(%Ecto.Changeset{data: %{__struct__: schema}}), do: schema
+  defp get_schema(%{__struct__: schema}), do: schema
+
+  # The record whose primary key identifies the event. A changeset target (for
+  # example the result of an earlier Multi.run step) is read through its data,
+  # with its changes applied.
+  defp record_struct(%Ecto.Changeset{} = changeset), do: Ecto.Changeset.apply_changes(changeset)
+  defp record_struct(record), do: record
 
   defp get_table(schema) do
     if function_exported?(schema, :__schema__, 1) do

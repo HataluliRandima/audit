@@ -125,8 +125,13 @@ defmodule AuditTrailEx.Formatter do
     "#{humanize(field)} changed from #{inspect(from)} to #{inspect(to)}"
   end
 
+  # Map.fetch/2, not `||`: a stored `false` must not fall through to the
+  # string key (and so read as nil, turning false -> true into :added).
   defp get_diff_val(map, key) when is_map(map) do
-    Map.get(map, key) || Map.get(map, to_string(key))
+    case Map.fetch(map, key) do
+      {:ok, value} -> value
+      :error -> Map.get(map, to_string(key))
+    end
   end
 
   defp get_diff_val(_other, _key), do: nil

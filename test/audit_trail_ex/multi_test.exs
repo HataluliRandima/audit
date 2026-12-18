@@ -92,6 +92,40 @@ defmodule AuditTrailEx.MultiTest do
     end
   end
 
+  describe "Multi.audit/4" do
+    test "audits a struct returned by an earlier step" do
+      {:ok, user} = Repo.insert(%User{name: "Dana"})
+      changeset = User.changeset(user, %{name: "Dana Scully"})
+
+      multi =
+        Ecto.Multi.new()
+        |> Ecto.Multi.update(:user, changeset)
+        |> AuditMulti.audit(:user_audit, :user, action: :update, changeset: changeset)
+
+      assert {:ok, %{user_audit: audit}} = Repo.transaction(multi)
+      assert audit.schema == "AuditTrailEx.TestSchemas.User"
+      assert audit.table == "users"
+      assert audit.record_id == to_string(user.id)
+      assert audit.changes["name"] == %{"from" => "Dana", "to" => "Dana Scully"}
+    end
+
+    test "audits a changeset returned by an earlier step" do
+      {:ok, user} = Repo.insert(%User{name: "Bob"})
+      changeset = User.changeset(user, %{name: "Alice"})
+
+      multi =
+        Ecto.Multi.new()
+        |> Ecto.Multi.run(:target, fn _repo, _ -> {:ok, changeset} end)
+        |> AuditMulti.audit(:target_audit, :target, action: :update, changeset: changeset)
+
+      assert {:ok, %{target_audit: audit}} = Repo.transaction(multi)
+      assert audit.schema == "AuditTrailEx.TestSchemas.User"
+      assert audit.table == "users"
+      assert audit.record_id == to_string(user.id)
+      assert audit.changes["name"] == %{"from" => "Bob", "to" => "Alice"}
+    end
+  end
+
   describe "Multi.delete/4" do
     test "atomically deletes record and records audit log" do
       {:ok, user} = Repo.insert(%User{name: "Dave", role: "member"})
