@@ -32,6 +32,14 @@ defmodule AuditTrailEx.FormatterTest do
       assert by_field["legacy_token"].summary =~ "Legacy token removed"
     end
 
+    test "keeps false values in atom-keyed and string-keyed diffs" do
+      [atom_keyed] = Formatter.describe(%{active: %{from: false, to: true}})
+      assert %ChangeDescription{kind: :changed, from: false, to: true} = atom_keyed
+
+      [string_keyed] = Formatter.describe(%{"active" => %{"from" => true, "to" => false}})
+      assert %ChangeDescription{kind: :changed, from: true, to: false} = string_keyed
+    end
+
     test "works with Event struct" do
       event = %Event{
         action: "update",
