@@ -11,6 +11,8 @@ defmodule AuditTrailEx do
     * **Human-Readable Output**: Helpers for displaying audit diffs in web UIs, notifications, and logs.
     * **First-Class Ecto.Multi Support**: Native pipeline integration.
     * **Telemetry Support**: Rich metrics and lifecycle events without sensitive data leaks.
+    * **Reverting Changes**: Undo the change recorded by an event with `revert/3`.
+    * **Retention**: Delete old events with `prune/2`.
 
   ## Quickstart
 
@@ -40,10 +42,14 @@ defmodule AuditTrailEx do
       AuditTrailEx.describe(List.first(events))
   """
 
+  import Ecto.Query, only: [from: 2]
+
   alias AuditTrailEx.Event
   alias AuditTrailEx.Formatter
   alias AuditTrailEx.Multi, as: AuditMulti
   alias AuditTrailEx.Query, as: AuditQuery
+  alias AuditTrailEx.Revert
+  alias AuditTrailEx.Telemetry
   alias AuditTrailEx.Trigger
 
   @doc """
@@ -373,6 +379,162 @@ defmodule AuditTrailEx do
     |> AuditQuery.by_transaction(transaction_id_or_event)
     |> AuditQuery.filter(opts)
     |> repo.all()
+  end
+
+  @doc """
+  Undoes the change recorded by an audit event, and records the revert as a new event.
+
+    * Reverting an `update` sets the fields it changed back to their previous values.
+    * Reverting an `insert` deletes the record.
+    * Reverting a `delete` inserts the record again, with the values it had when it was
+      deleted.
+
+  The revert is written with `update/3`, `delete/3` or `insert/3`, so it is audited like
+  any other change. Its event has `"reverted_event_id"` in its metadata, along with any
+  `:metadata` you pass. Works with events recorded by AuditTrailEx and by
+  `AuditTrailEx.Trigger`.
+
+  ## Conflicts
+
+  If a field has been changed again since the event, reverting would overwrite the newer
+  value, so `revert/3` returns `{:error, {:conflict, fields}}` and changes nothing. Pass
+  `force: true` to revert anyway. Only fields recorded in the event are checked.
+
+  ## What cannot be restored
+
+    * Redacted fields were stored as `"[REDACTED]"`, so their values cannot be restored:
+      reverting an update or delete that recorded one returns
+      `{:error, {:not_revertible, fields}}`. Revert the other fields of an update with
+      the `:fields` option.
+    * Excluded fields are not recorded. Reverting an update leaves them as they are, and
+      reverting a delete gives them the schema's default value.
+    * Values recorded for a column the schema no longer has, or that no longer fit the
+      field's type, are also `:not_revertible`.
+    * Fields that Ecto sets on every update, such as `updated_at`, are not reverted:
+      Ecto sets them to the time of the revert.
+
+  ## Options
+
+  Accepts the options of `update/3`, such as `:actor` and `:metadata`, for the revert's
+  own event, and:
+
+    * `:fields` - for update events, revert only these fields (a list of atoms)
+    * `:force` - when `true`, revert even if a field has changed since the event
+      (default: `false`)
+    * `:return_audit` - when `true`, returns `{:ok, record, audit_event}`
+      (default: `false`)
+
+  ## Return values
+
+    * `{:ok, record}` - the record as it is after the revert (for an insert event, the
+      deleted record)
+    * `{:error, {:conflict, fields}}` - these fields have changed since the event
+    * `{:error, {:not_revertible, fields}}` - these fields cannot be restored
+    * `{:error, :not_found}` - the record of an update or insert event no longer exists
+    * `{:error, :already_exists}` - the record of a delete event exists again
+    * `{:error, :unknown_schema}` - the event's schema is not an Ecto schema in this
+      application
+    * `{:error, %Ecto.Changeset{}}` - writing the record failed
+
+  ## Examples
+
+      [event | _] = AuditTrailEx.history(Repo, User, user.id, action: :update)
+      {:ok, user} = AuditTrailEx.revert(Repo, event, actor: current_user)
+
+      # Only some fields
+      {:ok, user} = AuditTrailEx.revert(Repo, event, fields: [:name], actor: current_user)
+  """
+  @spec revert(module(), Event.t(), keyword()) ::
+          {:ok, struct()} | {:ok, struct(), Event.t()} | {:error, term()}
+  def revert(repo, %Event{} = event, opts \\ []), do: Revert.revert(repo, event, opts)
+
+  @doc """
+  Deletes audit events older than a cutoff, and returns how many were deleted.
+
+  Requires `:older_than` or `:before`, so that it never deletes every event by mistake.
+  Events are deleted in batches, each in its own statement, so that a large prune does
+  not hold locks for long. Run it from a scheduled job, e.g. a daily Oban cron job.
+
+  ## Options
+
+    * `:older_than` - an age, `{amount, unit}` where unit is `:week`, `:day`, `:hour`,
+      `:minute` or `:second`, e.g. `{90, :day}`
+    * `:before` - a `DateTime`: delete events inserted before it
+    * `:schema`, `:action`, `:actor_id`, `:actor_type` - only delete matching events
+    * `:batch_size` - events deleted per statement (default: `10_000`)
+
+  Emits a `[:audit_trail_ex, :events, :pruned]` telemetry event.
+
+  ## Examples
+
+      {:ok, count} = AuditTrailEx.prune(Repo, older_than: {90, :day})
+      {:ok, count} = AuditTrailEx.prune(Repo, older_than: {30, :day}, schema: MyApp.Session)
+  """
+  @spec prune(module(), keyword()) :: {:ok, non_neg_integer()}
+  def prune(repo, opts) do
+    cutoff = prune_cutoff!(opts)
+    batch_size = Keyword.get(opts, :batch_size, 10_000)
+
+    unless is_integer(batch_size) and batch_size > 0 do
+      raise ArgumentError, ":batch_size must be a positive integer, got: #{inspect(batch_size)}"
+    end
+
+    query =
+      from(e in Event, where: e.inserted_at < ^cutoff)
+      |> AuditQuery.filter(Keyword.take(opts, [:schema, :action, :actor_id, :actor_type]))
+
+    start_time = System.monotonic_time()
+    count = prune_batches(repo, query, batch_size, 0)
+    Telemetry.events_pruned(count, cutoff, System.monotonic_time() - start_time)
+
+    {:ok, count}
+  end
+
+  @prune_units [:week, :day, :hour, :minute, :second]
+
+  defp prune_cutoff!(opts) do
+    case {Keyword.fetch(opts, :older_than), Keyword.fetch(opts, :before)} do
+      {{:ok, older_than}, :error} ->
+        older_than_cutoff!(older_than)
+
+      {:error, {:ok, %DateTime{} = before}} ->
+        before
+
+      {:error, {:ok, other}} ->
+        raise ArgumentError, ":before must be a DateTime, got: #{inspect(other)}"
+
+      {:error, :error} ->
+        raise ArgumentError, "AuditTrailEx.prune/2 requires :older_than or :before"
+
+      {{:ok, _}, {:ok, _}} ->
+        raise ArgumentError, "AuditTrailEx.prune/2 accepts :older_than or :before, not both"
+    end
+  end
+
+  defp older_than_cutoff!({weeks, :week}) when is_integer(weeks),
+    do: older_than_cutoff!({weeks * 7, :day})
+
+  defp older_than_cutoff!({amount, unit})
+       when is_integer(amount) and amount >= 0 and unit in @prune_units do
+    DateTime.add(DateTime.utc_now(), -amount, unit)
+  end
+
+  defp older_than_cutoff!(other) do
+    raise ArgumentError,
+          ":older_than must be {amount, unit} with unit one of " <>
+            "#{inspect(@prune_units)}, got: #{inspect(other)}"
+  end
+
+  defp prune_batches(repo, query, batch_size, total) do
+    ids = from(e in query, select: e.id, limit: ^batch_size)
+    {deleted, _} = repo.delete_all(from(e in Event, where: e.id in subquery(ids)))
+    total = total + deleted
+
+    if deleted < batch_size do
+      total
+    else
+      prune_batches(repo, query, batch_size, total)
+    end
   end
 
   @doc """

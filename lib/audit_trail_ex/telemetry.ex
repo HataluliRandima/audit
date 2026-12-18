@@ -5,6 +5,7 @@ defmodule AuditTrailEx.Telemetry do
   AuditTrailEx emits the following Telemetry events:
     * `[:audit_trail_ex, :event, :created]` - emitted when an audit event has been successfully created
     * `[:audit_trail_ex, :diff, :calculated]` - emitted when a field-level diff calculation completes
+    * `[:audit_trail_ex, :events, :pruned]` - emitted when `AuditTrailEx.prune/2` has deleted old events
 
   To prevent accidental data leakage, Telemetry metadata never contains raw field values,
   previous values, or new values. Only structural metadata such as the schema, action,
@@ -51,5 +52,18 @@ defmodule AuditTrailEx.Telemetry do
     }
 
     :telemetry.execute([:audit_trail_ex, :diff, :calculated], measurements, metadata)
+  end
+
+  @doc """
+  Dispatches an `[:audit_trail_ex, :events, :pruned]` event, with the number of events
+  deleted by `AuditTrailEx.prune/2` and the cutoff they were older than.
+  """
+  @spec events_pruned(non_neg_integer(), DateTime.t(), non_neg_integer()) :: :ok
+  def events_pruned(count, cutoff, duration_native \\ 0) do
+    :telemetry.execute(
+      [:audit_trail_ex, :events, :pruned],
+      %{count: count, duration: duration_native},
+      %{cutoff: cutoff}
+    )
   end
 end
